@@ -40,9 +40,11 @@ const chatRequestSchema = z.object({
     .array(
       z.object({
         id: z.string(),
+        restaurantId: z.string().optional(),
         restaurantName: z.string().optional(),
         status: z.string(),
-        total: z.number()
+        total: z.number(),
+        itemsSummary: z.string().optional()
       })
     )
     .optional()

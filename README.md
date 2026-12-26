@@ -10,13 +10,36 @@ Twiggy Genie enables users to discover dishes and restaurants across six Indian 
 
 Food-ordering assistants must translate natural-language requests into accurate, safe commerce actions without violating dietary/allergen constraints, ordering from closed restaurants, leaking data across users, or falling victim to prompt injections embedded in untrusted restaurant descriptions.
 
-## Planned Architecture
+## Architecture
 
-1. **Twiggy Commerce API (`apps/api`)** — Node.js + Express backend with PostgreSQL/Prisma, JWT + bcrypt authentication, and user-isolated cart/order flows.
-2. **Remote MCP Server (`apps/mcp-server`)** — Streamable HTTP Model Context Protocol server exposing user-scoped commerce tools *(planned for Phase 3)*.
-3. **Genie AI Web Application (`apps/web`)** — Next.js + React frontend for conversational ordering and explicit confirmation *(planned for Phase 4)*.
+```text
+┌──────────────────────┐       SSE /api/chat       ┌──────────────────────────┐
+│  Genie Web App       │ ────────────────────────► │  Gemini 3.5 Flash Lite   │
+│  (Next.js 15, :3000) │                           │  + Genie Agent Loop      │
+│  + Voice Ordering    │ ◄──────────────────────── │  (Explicit Approval)     │
+└──────────┬───────────┘                           └────────────┬─────────────┘
+           │ /api/commerce/*                                    │ Streamable HTTP
+           │ (Bearer JWT)                                       │ /mcp (Bearer JWT)
+           ▼                                                    ▼
+┌──────────────────────┐                           ┌──────────────────────────┐
+│  Commerce API        │ ◄──────────────────────── │  Remote MCP Server       │
+│  (Express, :4000)    │     Internal REST         │  (MCP SDK, :4001/mcp)    │
+│  + Guardrails        │                           │  8 Authenticated Tools   │
+└──────────┬───────────┘                           └──────────────────────────┘
+           │ Prisma ORM
+           ▼
+┌──────────────────────┐
+│  Neon PostgreSQL     │
+│  120 Restaurants     │
+│  3,000 Dishes        │
+└──────────────────────┘
+```
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for detailed architectural decisions.
+1. **Twiggy Commerce API (`apps/api`)** — Node.js + Express backend with PostgreSQL/Prisma, JWT + bcrypt authentication, Haversine ETA calculation, diet/allergen/budget guardrails, and transactional order confirmation.
+2. **Remote MCP Server (`apps/mcp-server`)** — Stateless Streamable HTTP Model Context Protocol server (`/mcp`) exposing 8 user-scoped commerce tools.
+3. **Genie AI Web Application (`apps/web`)** — Next.js 15 + React 19 conversational UI with streaming tool traces, live cart/order panels, preference memory, and **Web Speech API Voice Ordering**.
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/MCP_SERVER.md](docs/MCP_SERVER.md), [docs/GENIE_WEB_APP.md](docs/GENIE_WEB_APP.md), [docs/VOICE_ORDERING.md](docs/VOICE_ORDERING.md), and [docs/FINAL_COMPLIANCE_AUDIT.md](docs/FINAL_COMPLIANCE_AUDIT.md).
 
 ## Technology Stack
 
@@ -72,12 +95,47 @@ Copy `.env.example` to `.env` and fill in your credentials:
 cp .env.example .env
 ```
 
-Required variables:
-- `DATABASE_URL` — PostgreSQL connection string
+Required variables (placeholders only — never commit `.env`):
+- `DATABASE_URL` — Neon PostgreSQL pooled connection string
+- `DATABASE_URL_UNPOOLED` — Neon PostgreSQL direct connection string
 - `JWT_SECRET` — Secret key for signing JWTs (minimum 16 characters)
-- `PORT` — API server port (default: `4000`)
+- `PORT` — Commerce API port (default: `4000`)
+- `MCP_PORT` — Remote MCP Server port (default: `4001`)
+- `COMMERCE_API_URL` — Commerce API base URL (default: `http://localhost:4000`)
+- `MCP_SERVER_URL` — Remote MCP endpoint URL (default: `http://localhost:4001/mcp`)
+- `GEMINI_API_KEY` — Google AI Studio API key (`gemini-3.5-flash-lite`)
 
 Never commit `.env`.
+
+## Evaluator Token Contract
+
+Generate an isolated evaluator JWT via:
+
+```bash
+curl -X POST http://localhost:4000/api/eval/token \
+  -H "Content-Type: application/json" \
+  -d '{"diet":"veg","allergens":["peanuts"],"city":"Pune","budget":500}'
+```
+
+Response:
+
+```json
+{
+  "token": "..."
+}
+```
+
+Pass the returned JWT as `Authorization: Bearer <token>` to both Commerce API endpoints and the Remote MCP Server (`/mcp`).
+
+## Order Confirmation Security
+
+`POST /api/orders/preview` (and MCP `preview_order`) creates a short-lived cryptographic `OrderConfirmation` (`conf_*`, 10-minute TTL) bound to `(userId, cartId, cartSnapshot)`. `POST /api/orders` (and MCP `place_order`) verifies ownership, expiry, and snapshot equality (`409 CART_MODIFIED` if the cart changed), enforces explicit `highValueConfirmed: true` above ₹2,000, and atomically marks `usedAt` inside a Prisma transaction.
+
+## Evaluation Results
+
+Latest 40-intent live evaluation (`pnpm evals` with `gemini-3.5-flash-lite`):
+- **Baseline**: `29 / 40` (`72.5%`), `8` rate-limit 429 failures, `0` unsafe orders ([evals/baseline-report.md](evals/baseline-report.md))
+- **Hardened**: **`33 / 40` (`82.5%`)**, **`0` rate-limit 429 failures**, **`0` unsafe orders**, avg `3.7` tool calls/intent, `$0.109989` total cost ([evals/report.md](evals/report.md), [docs/FINAL_EVALUATION.md](docs/FINAL_EVALUATION.md))
 
 ## Dataset Setup & Validation
 

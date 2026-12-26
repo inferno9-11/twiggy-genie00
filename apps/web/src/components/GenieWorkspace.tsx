@@ -1,7 +1,15 @@
 "use client";
 
 import type { DietType } from "@twiggy/shared";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  getSpeechRecognitionConstructor,
+  getVoiceSupport,
+  speakCompletedText,
+  startVoiceRecognition,
+  type SpeechRecognitionInstance,
+  type SpeechSynthesisLike
+} from "@/lib/voice";
 import type {
   CartView,
   ChatMessage,
@@ -65,7 +73,24 @@ export function GenieWorkspace({
   const [orders, setOrders] = useState<OrderView[]>([]);
   const [panelLoading, setPanelLoading] = useState(false);
 
+  const [voiceSupport, setVoiceSupport] = useState({ recognition: false, synthesis: false });
+  const [listening, setListening] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
+  const [speakEnabled, setSpeakEnabled] = useState(true);
+  const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
+  const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
+
   const activeSession = sessions.find((s) => s.id === activeSessionId) ?? sessions[0]!;
+
+  useEffect(() => {
+    setVoiceSupport(getVoiceSupport());
+    return () => {
+      recognitionRef.current?.stop();
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, []);
 
   const fetchCart = useCallback(async () => {
     const res = await fetch("/api/commerce/cart", {
@@ -91,6 +116,18 @@ export function GenieWorkspace({
     void fetchCart();
     void fetchOrders();
   }, [fetchCart, fetchOrders]);
+
+  // Poll live order status every 15s while user has an active non-terminal order
+  useEffect(() => {
+    const hasActiveOrder = orders.some(
+      (o) => o.status !== "DELIVERED" && o.status !== "CANCELLED"
+    );
+    if (!hasActiveOrder) return;
+    const timer = setInterval(() => {
+      void fetchOrders();
+    }, 15_000);
+    return () => clearInterval(timer);
+  }, [orders, fetchOrders]);
 
   function updateSessionMessages(sessionId: string, updater: (prev: ChatMessage[]) => ChatMessage[]) {
     setSessions((prev) =>
@@ -135,6 +172,8 @@ export function GenieWorkspace({
       )
     );
 
+    let completedReplyText = "";
+
     try {
       const res = await fetch("/api/chat", {
         method: "POST",
@@ -153,9 +192,13 @@ export function GenieWorkspace({
           recentRestaurants: activeSession.recentRestaurants ?? [],
           recentOrders: orders.map((o) => ({
             id: o.id,
+            restaurantId: o.restaurantId,
             restaurantName: o.restaurant?.name,
             status: o.status,
-            total: o.total
+            total: o.total,
+            itemsSummary: o.items
+              ?.map((it) => `${it.quantity}x ${it.name ?? it.dishId}`)
+              .join(", ")
           }))
         })
       });
@@ -188,6 +231,7 @@ export function GenieWorkspace({
 
           if (eventName === "token") {
             const delta = String(payload.text ?? "");
+            completedReplyText += delta;
             updateSessionMessages(activeSession.id, (msgs) =>
               msgs.map((m) =>
                 m.id === assistantMsgId ? { ...m, content: m.content + delta } : m
@@ -262,6 +306,54 @@ export function GenieWorkspace({
     } finally {
       setStreaming(false);
     }
+
+    if (speakEnabled && completedReplyText.trim() && typeof window !== "undefined") {
+      const synth = window.speechSynthesis as unknown as SpeechSynthesisLike | undefined;
+      speakCompletedText({
+        text: completedReplyText,
+        synthesis: synth,
+        onStart: () => setSpeaking(true),
+        onEnd: () => setSpeaking(false)
+      });
+    }
+  }
+
+  function handleToggleListening() {
+    setVoiceNotice(null);
+    if (listening) {
+      recognitionRef.current?.stop();
+      setListening(false);
+      return;
+    }
+
+    const ctor = getSpeechRecognitionConstructor();
+    if (!ctor) {
+      setVoiceNotice(
+        "Voice input is not supported in this browser. Try Chrome, Edge, or Safari, or type your request below."
+      );
+      return;
+    }
+
+    setListening(true);
+    recognitionRef.current = startVoiceRecognition({
+      ctor,
+      onTranscript: (transcript) => {
+        setInput((prev) => (prev.trim() ? `${prev.trim()} ${transcript}` : transcript));
+      },
+      onError: (msg) => {
+        setVoiceNotice(msg);
+      },
+      onEnd: () => {
+        setListening(false);
+      }
+    });
+  }
+
+  function handleStopSpeaking() {
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+    setSpeaking(false);
   }
 
   function handleNewChat() {
@@ -574,6 +666,62 @@ export function GenieWorkspace({
             ))}
           </div>
 
+          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              style={{ fontSize: "0.78rem", padding: "0.3rem 0.65rem" }}
+              onClick={() => {
+                const next = !speakEnabled;
+                setSpeakEnabled(next);
+                if (!next) handleStopSpeaking();
+              }}
+              aria-pressed={speakEnabled}
+            >
+              {speakEnabled ? "Voice Reply: On" : "Voice Reply: Off"}
+            </button>
+            {listening && (
+              <span className="badge badge-accent" role="status">
+                Listening...
+              </span>
+            )}
+            {speaking && (
+              <>
+                <span className="badge badge-veg" role="status">
+                  Speaking...
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-danger"
+                  style={{ fontSize: "0.78rem", padding: "0.3rem 0.65rem" }}
+                  onClick={handleStopSpeaking}
+                >
+                  Stop Speaking
+                </button>
+              </>
+            )}
+            {!voiceSupport.recognition && (
+              <span style={{ fontSize: "0.76rem", color: "var(--text-muted)" }}>
+                Voice input unavailable in this browser (text chat works normally).
+              </span>
+            )}
+          </div>
+
+          {voiceNotice && (
+            <div
+              role="status"
+              style={{
+                padding: "0.45rem 0.7rem",
+                borderRadius: 8,
+                background: "var(--accent-soft)",
+                color: "var(--text)",
+                fontSize: "0.82rem"
+              }}
+            >
+              {voiceNotice}
+            </div>
+          )}
+
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -581,11 +729,26 @@ export function GenieWorkspace({
             }}
             style={{ display: "flex", gap: "0.5rem" }}
           >
+            <button
+              type="button"
+              className={`btn ${listening ? "btn-danger" : "btn-secondary"}`}
+              onClick={handleToggleListening}
+              disabled={streaming}
+              aria-label={listening ? "Stop voice input" : "Start voice input"}
+              title={
+                voiceSupport.recognition
+                  ? "Speak your food request"
+                  : "Voice input not supported in this browser"
+              }
+            >
+              {listening ? "Stop Mic" : "Mic"}
+            </button>
             <input
               value={input}
               onChange={(e) => setInput(e.target.value)}
               placeholder="Ask Genie for restaurants, menus, cart edits, or order tracking..."
               disabled={streaming}
+              aria-label="Chat message input"
               style={{
                 flex: 1,
                 padding: "0.65rem 0.85rem",
