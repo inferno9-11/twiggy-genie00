@@ -94,7 +94,8 @@ function buildSystemPrompt(
     "8. For dietary preferences (vegetarian, veg, jain, eggetarian, nonveg), use the `diet` parameter in `search_restaurants` — NEVER pass 'vegetarian' or 'veg' as `cuisine`. Only pass `cuisine` when the user explicitly names a cuisine like North Indian or Chinese.",
     "9. When listing restaurants, ALWAYS include each restaurant's exact ID in parentheses, e.g. `1. Masala Kitchen 17 (ID: R017)`. When the user selects an ordinal restaurant ('the first restaurant', 'the second restaurant'), call `get_menu` with that exact restaurant's ID from the displayed list—do NOT run a fresh search or substitute another restaurant.",
     "10. NEVER fabricate order IDs (such as OR0401). Always use the exact canonical `order_id` returned by `place_order` or listed in the user's recent orders. If no order ID is available, ask the user for clarification rather than guessing.",
-    "11. If the user asks for 'my usual order' or to reorder from their past orders, use the exact dishes/restaurant from their recent orders history below (still checking menu availability, diet, allergens, and preview_order confirmation)."
+    "11. If the user asks for 'my usual order' or to reorder from their past orders, use the exact dishes/restaurant from their recent orders history below (still checking menu availability, diet, allergens, and preview_order confirmation).",
+    "12. When comparing named restaurants (e.g., 'Spice Express 89 and Tadka Junction 5'), use `search_restaurants` with `query` for each restaurant if its ID is not yet known, then call `get_menu` separately with each restaurant's exact `restaurant_id`. Compare only the returned dishes and prices against the requested dishes, and NEVER add items to the cart or place an order during a comparison."
   ];
 
   if (recentRestaurants.length > 0) {
@@ -119,19 +120,36 @@ function buildSystemPrompt(
   return lines.join("\n");
 }
 
-function toLlmTools(mcpTools: McpToolDefinition[]): LlmToolDefinition[] {
-  return mcpTools.map((t) => {
-    const schema = { ...t.inputSchema };
-    delete schema.$schema;
-    return {
-      type: "function",
-      function: {
-        name: t.name,
-        description: t.description,
-        parameters: schema
+function sanitizeSchemaForLlm(node: unknown): unknown {
+  if (Array.isArray(node)) {
+    return node.map(sanitizeSchemaForLlm);
+  }
+  if (node && typeof node === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(node as Record<string, unknown>)) {
+      if (key === "$schema" || key === "additionalProperties") {
+        continue;
       }
-    };
-  });
+      if (key === "exclusiveMinimum" && typeof value === "number") {
+        out.minimum = value === 0 ? 1 : value;
+        continue;
+      }
+      out[key] = sanitizeSchemaForLlm(value);
+    }
+    return out;
+  }
+  return node;
+}
+
+function toLlmTools(mcpTools: McpToolDefinition[]): LlmToolDefinition[] {
+  return mcpTools.map((t) => ({
+    type: "function",
+    function: {
+      name: t.name,
+      description: t.description,
+      parameters: sanitizeSchemaForLlm(t.inputSchema) as Record<string, unknown>
+    }
+  }));
 }
 
 function summarizeToolResult(
@@ -320,6 +338,28 @@ export async function runGenieAgent(params: {
           summary: "Blocked: explicit user approval required"
         });
         conversation.push({ role: "tool", tool_call_id: tc.id, content: blockedMsg });
+        continue;
+      }
+
+      // Guard: never invoke get_menu with missing/empty restaurant_id
+      if (
+        fnName === "get_menu" &&
+        (typeof parsedArgs.restaurant_id !== "string" || parsedArgs.restaurant_id.trim().length === 0)
+      ) {
+        const missingIdMsg = JSON.stringify({
+          error: {
+            code: "INVALID_TOOL_ARGUMENTS",
+            message:
+              "get_menu requires a non-empty canonical restaurant_id (e.g., R089). Use search_restaurants with query first if needed."
+          }
+        });
+        callbacks?.onToolResult?.({
+          id: tc.id,
+          name: fnName,
+          status: "error",
+          summary: "get_menu requires a valid restaurant_id"
+        });
+        conversation.push({ role: "tool", tool_call_id: tc.id, content: missingIdMsg });
         continue;
       }
 

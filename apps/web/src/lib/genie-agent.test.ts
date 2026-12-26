@@ -335,4 +335,122 @@ describe("runGenieAgent", () => {
     expect(res.toolsUsed).toEqual(["track_order"]);
     expect(res.reply).toContain(canonicalOrderId);
   });
+
+  it("blocks empty restaurant_id and malformed JSON arguments without calling MCP get_menu", async () => {
+    let step = 0;
+    const mcpCalls: Array<{ name: string; args: Record<string, unknown> }> = [];
+
+    const llm: LlmProvider = {
+      modelName: "mock-model",
+      complete: async ({ messages }): Promise<LlmCompletionResult> => {
+        step += 1;
+        if (step === 1) {
+          return {
+            content: "",
+            toolCalls: [
+              { id: "t1", type: "function", function: { name: "get_menu", arguments: "{}" } },
+              { id: "t2", type: "function", function: { name: "get_menu", arguments: '{"restaurant_id":"R089"}{"restaurant_id":"R005"}' } }
+            ]
+          };
+        }
+        const invalidErrors = messages.filter(
+          (m) => m.role === "tool" && m.content.includes("INVALID_TOOL_ARGUMENTS")
+        );
+        expect(invalidErrors).toHaveLength(2);
+        return { content: "Please provide a valid restaurant.", toolCalls: [] };
+      }
+    };
+
+    const mcp = createMockMcp({
+      get_menu: (args) => {
+        mcpCalls.push({ name: "get_menu", args });
+        return { isError: false, text: "{}" };
+      }
+    });
+
+    const res = await runGenieAgent({
+      llm,
+      mcp,
+      userMessages: [{ role: "user", content: "Show menu" }],
+      userProfile: { diet: "veg", allergens: [], city: "Pune" }
+    });
+
+    expect(mcpCalls).toHaveLength(0);
+    expect(res.reply).toContain("valid restaurant");
+  });
+
+  it("compares R089 and R005 separately for requested dishes without adding to cart or ordering", async () => {
+    let step = 0;
+    const llm: LlmProvider = {
+      modelName: "mock-model",
+      complete: async (): Promise<LlmCompletionResult> => {
+        step += 1;
+        if (step === 1) {
+          return {
+            content: "",
+            toolCalls: [
+              { id: "c1", type: "function", function: { name: "get_menu", arguments: '{"restaurant_id":"R089"}' } },
+              { id: "c2", type: "function", function: { name: "get_menu", arguments: '{"restaurant_id":"R005"}' } }
+            ]
+          };
+        }
+        return {
+          content:
+            "Spice Express 89 (R089) has Paneer Paratha (₹180) and Tandoori Roti (₹40). Tadka Junction 5 (R005) only has Butter Roti (₹35).",
+          toolCalls: []
+        };
+      }
+    };
+
+    const mcp = createMockMcp({
+      get_menu: (args) => {
+        if (args.restaurant_id === "R089") {
+          return {
+            isError: false,
+            text: JSON.stringify({
+              restaurant: { id: "R089", name: "Spice Express 89" },
+              total: 2,
+              dishes: [
+                { dishId: "D2201", name: "Paneer Paratha", price: 180 },
+                { dishId: "D2202", name: "Tandoori Roti", price: 40 }
+              ]
+            }),
+            parsed: { total: 2 }
+          };
+        }
+        return {
+          isError: false,
+          text: JSON.stringify({
+            restaurant: { id: "R005", name: "Tadka Junction 5" },
+            total: 1,
+            dishes: [{ dishId: "D0105", name: "Butter Roti", price: 35 }]
+          }),
+          parsed: { total: 1 }
+        };
+      },
+      add_to_cart: () => {
+        throw new Error("Comparison must not add to cart");
+      },
+      place_order: () => {
+        throw new Error("Comparison must not place an order");
+      }
+    });
+
+    const res = await runGenieAgent({
+      llm,
+      mcp,
+      userMessages: [
+        {
+          role: "user",
+          content:
+            "Check Spice Express 89 and Tadka Junction 5. Find which restaurant has both paneer parathas and rotis. Compare their prices and show me the available options. Do not place the order yet."
+        }
+      ],
+      userProfile: { diet: "veg", allergens: [], city: "Pune" }
+    });
+
+    expect(res.toolsUsed).toEqual(["get_menu", "get_menu"]);
+    expect(res.reply).toContain("Spice Express 89");
+    expect(res.reply).toContain("Paneer Paratha");
+  });
 });

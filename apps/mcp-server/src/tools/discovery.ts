@@ -63,6 +63,12 @@ export function registerDiscoveryTools(server: McpServer, client: CommerceClient
     "search_restaurants",
     "Search restaurants by city, cuisine, diet, budget, rating, and open status. Respects the authenticated user's profile constraints.",
     {
+      query: z
+        .string()
+        .trim()
+        .min(1)
+        .optional()
+        .describe("Optional restaurant name search query (e.g., 'Spice Express 89', 'Tadka Junction 5')"),
       city: z.string().trim().min(1).optional().describe("Indian city name (e.g., Bengaluru, Mumbai, Delhi, Hyderabad, Chennai, Pune)"),
       cuisine: z
         .string()
@@ -86,6 +92,7 @@ export function registerDiscoveryTools(server: McpServer, client: CommerceClient
       try {
         const params = new URLSearchParams();
         const normalized = normalizeCuisineAndDiet(args.cuisine, args.diet);
+        if (args.query) params.set("q", args.query);
         if (args.city) params.set("city", args.city);
         if (normalized.cuisine) params.set("cuisine", normalized.cuisine);
         if (normalized.diet) params.set("diet", normalized.diet);
@@ -144,9 +151,9 @@ export function registerDiscoveryTools(server: McpServer, client: CommerceClient
 
   server.tool(
     "get_menu",
-    "Retrieve a restaurant's menu filtered by the authenticated user's dietary and allergen constraints.",
+    "Retrieve a restaurant's menu filtered by the authenticated user's dietary and allergen constraints. Requires a valid restaurant_id (e.g., R001, R089, R005). Never call with empty arguments.",
     {
-      restaurant_id: z.string().trim().min(1).describe("Restaurant ID (e.g., R001)"),
+      restaurant_id: z.string().trim().min(1).describe("Required canonical restaurant ID (e.g., R001, R089, R005)"),
       veg_type: z.enum(VEG_TYPES).optional().describe("Optional dish veg classification filter: veg, egg, or nonveg"),
       jain_only: z.boolean().optional().describe("If true, return only Jain-friendly dishes"),
       max_price: z.number().positive().optional().describe("Optional maximum dish price in INR")

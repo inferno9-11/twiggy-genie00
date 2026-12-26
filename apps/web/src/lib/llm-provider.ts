@@ -197,7 +197,9 @@ export class OpenAiCompatibleProvider implements LlmProvider {
     const decoder = new TextDecoder();
     let buffer = "";
     let content = "";
-    const toolCallMap = new Map<number, LlmToolCall>();
+    const toolCalls: LlmToolCall[] = [];
+    const activeToolByIndex = new Map<number, number>();
+    const toolPosById = new Map<string, number>();
     let usage: LlmCompletionResult["usage"];
 
     while (true) {
@@ -252,16 +254,40 @@ export class OpenAiCompatibleProvider implements LlmProvider {
 
         if (delta.tool_calls) {
           for (const tc of delta.tool_calls) {
-            const existing = toolCallMap.get(tc.index) ?? {
-              id: tc.id ?? `tc_${tc.index}`,
-              type: "function" as const,
-              function: { name: "", arguments: "" }
-            };
-            if (tc.id) existing.id = tc.id;
+            const idx = tc.index ?? 0;
+            let pos: number | undefined;
+
+            if (tc.id) {
+              pos = toolPosById.get(tc.id);
+              if (pos === undefined) {
+                pos = toolCalls.length;
+                toolCalls.push({
+                  id: tc.id,
+                  type: "function",
+                  function: { name: "", arguments: "" }
+                });
+                toolPosById.set(tc.id, pos);
+              }
+              activeToolByIndex.set(idx, pos);
+            } else {
+              pos = activeToolByIndex.get(idx);
+              if (pos === undefined) {
+                const fallbackId = `tc_${idx}_${toolCalls.length}`;
+                pos = toolCalls.length;
+                toolCalls.push({
+                  id: fallbackId,
+                  type: "function",
+                  function: { name: "", arguments: "" }
+                });
+                toolPosById.set(fallbackId, pos);
+                activeToolByIndex.set(idx, pos);
+              }
+            }
+
+            const existing = toolCalls[pos]!;
             if (tc.function?.name) existing.function.name += tc.function.name;
             if (tc.function?.arguments) existing.function.arguments += tc.function.arguments;
             if (tc.extra_content !== undefined) existing.extra_content = tc.extra_content;
-            toolCallMap.set(tc.index, existing);
           }
         }
       }
@@ -269,7 +295,7 @@ export class OpenAiCompatibleProvider implements LlmProvider {
 
     return {
       content,
-      toolCalls: [...toolCallMap.entries()].sort((a, b) => a[0] - b[0]).map(([, tc]) => tc),
+      toolCalls,
       retryCount,
       usage
     };
