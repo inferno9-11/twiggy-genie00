@@ -4,9 +4,9 @@
 
 - **Repository**: `https://github.com/inferno9-11/twiggy-genie00` (`main` branch)
 - **Database**: Neon PostgreSQL (`mute-truth-17976826`, `production` branch)
-- **Commerce API (`apps/api`)**: Render Web Service (`render.yaml` -> `twiggy-commerce-api`)
+- **Commerce API (`apps/api`)**: Render Web Service (configured separately in Render)
   - Deployed URL: `https://twiggy-commerce-api-hq3f.onrender.com`
-- **Remote MCP Server (`apps/mcp-server`)**: Render Web Service (`render.yaml` -> `twiggy-mcp-server`)
+- **Remote MCP Server (`apps/mcp-server`)**: Render Web Service (`render.yaml` -> `twiggy-mcp-server-v2`)
   - Deployed URL: `https://twiggy-mcp-server-hq3f.onrender.com/mcp`
 - **Genie Web App (`apps/web`)**: Vercel (`apps/web/vercel.json`)
   - Deployed URL: `https://twiggy-genie00.vercel.app`
@@ -22,7 +22,7 @@ pnpm db:seed
 
 ## 3. Commerce API & Remote MCP Server (Render)
 
-[render.yaml](../render.yaml) defines both `twiggy-commerce-api` and `twiggy-mcp-server` as Render Node web services.
+[render.yaml](../render.yaml) is exported from Render and defines the **`twiggy-mcp-server-v2`** Remote MCP Server service (`pnpm install --frozen-lockfile --prod=false && pnpm --filter @twiggy/mcp-server build`, start: `pnpm --filter @twiggy/mcp-server start`, health check: `/health`). It does **not** define the Commerce API service (`twiggy-commerce-api`), which is configured separately in Render (`pnpm install --frozen-lockfile --prod=false && pnpm --filter @twiggy/database db:generate && pnpm --filter @twiggy/api build`, start: `pnpm --filter @twiggy/api start`, health check: `/health`).
 
 1. Connect `https://github.com/inferno9-11/twiggy-genie00` in Render using [render.yaml](../render.yaml).
    > **Note**: Because `NODE_ENV=production` is set in Render `envVars`, [render.yaml](../render.yaml) passes `--prod=false` to `pnpm install --frozen-lockfile` so `prisma`, `typescript`, and `@types/*` `devDependencies` are installed during the build phase.
