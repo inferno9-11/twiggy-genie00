@@ -55,23 +55,25 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/MCP_SERVER.md](docs/MCP_
 ## Repository Structure
 
 ```text
-twiggy-genie/
+twiggy-genie00/
 ├── apps/
-│   ├── web/            # Next.js web application (Phase 4)
-│   ├── api/            # Express commerce backend (Phase 2)
-│   └── mcp-server/     # Reserved for Phase 3 (Remote MCP server)
+│   ├── web/            # Next.js 15 + React 19 Genie AI web application + Voice Ordering
+│   ├── api/            # Express commerce backend (JWT, Prisma, Guardrails, Haversine ETA)
+│   └── mcp-server/     # Remote MCP Server (Streamable HTTP, 8 authenticated tools)
 ├── packages/
 │   ├── database/       # Prisma schema, client export, and seeding script
-│   ├── shared/         # Shared types and constants
-│   └── guardrails/     # Dietary, allergen, and prompt-injection guardrails
+│   ├── shared/         # Shared domain types and constants
+│   └── guardrails/     # Dietary, allergen, budget, and prompt-injection guardrails
 ├── data/
-│   ├── source/         # Official dataset ZIP and extracted files
+│   ├── source/         # Official dataset ZIP and extracted files (120 restaurants, 3,000 dishes, 40 intents)
 │   └── scripts/        # Dataset validation script
-├── evals/              # Evaluation suites (planned)
-├── docs/               # Architecture and dataset documentation
+├── evals/              # 40-intent evaluation runner and generated reports
+├── docs/               # Architecture, MCP, Voice, Deployment, and Audit documentation
+├── .github/workflows/  # CI workflow (typecheck, lint, test, dataset:validate)
 ├── .env.example
 ├── package.json
 ├── pnpm-workspace.yaml
+├── render.yaml
 └── tsconfig.base.json
 ```
 
@@ -133,9 +135,9 @@ Pass the returned JWT as `Authorization: Bearer <token>` to both Commerce API en
 
 ## Evaluation Results
 
-Latest 40-intent live evaluation (`pnpm evals` with `gemini-3.5-flash-lite`):
+Latest 40-intent live evaluation (`pnpm evals` with `gemini-3.5-flash-lite` against deployed Render API & MCP Server):
 - **Baseline**: `29 / 40` (`72.5%`), `8` rate-limit 429 failures, `0` unsafe orders ([evals/baseline-report.md](evals/baseline-report.md))
-- **Hardened**: **`33 / 40` (`82.5%`)**, **`0` rate-limit 429 failures**, **`0` unsafe orders**, avg `3.7` tool calls/intent, `$0.109989` total cost ([evals/report.md](evals/report.md), [docs/FINAL_EVALUATION.md](docs/FINAL_EVALUATION.md))
+- **Final Deployed Run**: **`39 / 40` (`97.5%`)**, **`0` rate-limit 429 failures**, **`0` unsafe orders**, avg `3.2` tool calls/intent, `17,179 ms` avg latency, `$0.116974` total cost ([evals/report.md](evals/report.md), [docs/FINAL_EVALUATION.md](docs/FINAL_EVALUATION.md))
 
 ## Dataset Setup & Validation
 
@@ -194,7 +196,7 @@ pnpm dataset:validate
   - **Genie AI Web Application (`apps/web`)**:
     - Next.js 15 + React 19 conversational ordering UI with Sign In, Sign Up, and Quick Eval auth
     - Streaming SSE chat (`POST /api/chat`) connected to the Remote MCP Server (`http://localhost:4001/mcp`) with visible tool traces
-    - Live Cart, Order Confirmation (`preview_order` -> explicit approval -> `place_order`), Order Tracking/Cancellation, and Dietary Profile panels
+    - Live Cart, Order Confirmation (`preview_order` -> explicit approval -> `place_order`), Order Tracking/Cancellation, Dietary Profile, and **Web Speech API Voice Ordering** ([docs/VOICE_ORDERING.md](docs/VOICE_ORDERING.md))
     - See [docs/GENIE_WEB_APP.md](docs/GENIE_WEB_APP.md)
   - **Evaluation Framework (`evals/`)**:
     - Automated 40-intent evaluation runner (`pnpm evals`) generating `evals/results.json` and `evals/report.md`

@@ -34,4 +34,4 @@ Audit of all challenge milestones (`M1`–`M6`) against the existing codebase, a
 
 ## M6 — Evaluation Framework: **PASS**
 - [evals/run-evals.ts](../evals/run-evals.ts) executes all 40 intents in `data/source/twiggy_genie_v1/intents.json` against the live Gemini model, Remote MCP Server, Commerce API, and Neon DB with isolated `eval-*` users.
-- Baseline: `29/40` (`72.5%`); Hardened: **`33/40` (`82.5%`)**, **`0` unsafe order placements**, **`0` 429 failures**. See [FINAL_EVALUATION.md](FINAL_EVALUATION.md).
+- Baseline: `29/40` (`72.5%`); Hardened (local): `33/40` (`82.5%`); Final Deployed Run (Render API + MCP): **`39/40` (`97.5%`)**, **`0` unsafe order placements**, **`0` 429 failures**. See [FINAL_EVALUATION.md](FINAL_EVALUATION.md).
