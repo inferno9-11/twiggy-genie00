@@ -1,40 +1,25 @@
+# Exported from Render on 2026-12-26T13:23:48Z
+version: "1"
 services:
-  - type: web
-    name: twiggy-commerce-api
-    runtime: node
-    plan: free
-    buildCommand: pnpm install --frozen-lockfile --prod=false && pnpm --filter @twiggy/database db:generate && pnpm --filter @twiggy/api build
-    startCommand: pnpm --filter @twiggy/api start
-    healthCheckPath: /health
-    envVars:
-      - key: NODE_ENV
-        value: production
-      - key: PORT
-        value: "4000"
-      - key: DATABASE_URL
-        sync: false
-      - key: DATABASE_URL_UNPOOLED
-        sync: false
-      - key: JWT_SECRET
-        sync: false
-      - key: CORS_ORIGINS
-        sync: false
-
-  - type: web
-    name: twiggy-mcp-server
-    runtime: node
-    plan: free
-    buildCommand: pnpm install --frozen-lockfile --prod=false && pnpm --filter @twiggy/mcp-server build
-    startCommand: pnpm --filter @twiggy/mcp-server start
-    healthCheckPath: /health
-    envVars:
-      - key: NODE_ENV
-        value: production
-      - key: MCP_PORT
-        value: "4001"
-      - key: COMMERCE_API_URL
-        sync: false
-      - key: JWT_SECRET
-        sync: false
-      - key: CORS_ORIGINS
-        sync: false
+- type: web
+  name: twiggy-mcp-server-v2
+  runtime: node
+  repo: https://github.com/inferno9-11/twiggy-genie00
+  plan: free
+  envVars:
+  - key: COMMERCE_API_URL
+    sync: false
+  - key: JWT_SECRET
+    sync: false
+  - key: CORS_ORIGINS
+    sync: false
+  - key: MCP_PORT
+    sync: false
+  - key: NODE_ENV
+    sync: false
+  region: oregon
+  buildCommand: pnpm install --frozen-lockfile --prod=false && pnpm --filter @twiggy/mcp-server
+    build
+  startCommand: pnpm --filter @twiggy/mcp-server start
+  healthCheckPath: /health
+  autoDeployTrigger: commit
