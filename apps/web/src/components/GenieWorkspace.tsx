@@ -3,6 +3,7 @@
 import type { DietType } from "@twiggy/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  composeVoiceInput,
   getSpeechRecognitionConstructor,
   getVoiceSupport,
   speakCompletedText,
@@ -79,6 +80,8 @@ export function GenieWorkspace({
   const [speakEnabled, setSpeakEnabled] = useState(true);
   const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
+  const voiceBaseInputRef = useRef<string>("");
+  const lastVoiceInputRef = useRef<string>("");
 
   const activeSession = sessions.find((s) => s.id === activeSessionId) ?? sessions[0]!;
 
@@ -141,6 +144,8 @@ export function GenieWorkspace({
 
     setChatError(null);
     setInput("");
+    lastVoiceInputRef.current = "";
+    voiceBaseInputRef.current = "";
     setStreaming(true);
 
     const userMsg: ChatMessage = {
@@ -334,11 +339,19 @@ export function GenieWorkspace({
       return;
     }
 
+    recognitionRef.current?.stop();
+
+    const currentTrimmed = input.trim();
+    voiceBaseInputRef.current =
+      currentTrimmed && currentTrimmed !== lastVoiceInputRef.current ? currentTrimmed : "";
+
     setListening(true);
     recognitionRef.current = startVoiceRecognition({
       ctor,
       onTranscript: (transcript) => {
-        setInput((prev) => (prev.trim() ? `${prev.trim()} ${transcript}` : transcript));
+        const nextInput = composeVoiceInput(voiceBaseInputRef.current, transcript);
+        lastVoiceInputRef.current = nextInput;
+        setInput(nextInput);
       },
       onError: (msg) => {
         setVoiceNotice(msg);

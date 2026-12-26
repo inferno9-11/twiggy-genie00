@@ -1,5 +1,14 @@
+export interface SpeechRecognitionAlternativeLike {
+  transcript: string;
+}
+
+export interface SpeechRecognitionResultLike extends ArrayLike<SpeechRecognitionAlternativeLike> {
+  isFinal?: boolean;
+}
+
 export interface SpeechRecognitionEventLike {
-  results: ArrayLike<ArrayLike<{ transcript: string }>>;
+  resultIndex?: number;
+  results: ArrayLike<SpeechRecognitionResultLike>;
 }
 
 export interface SpeechRecognitionErrorEventLike {
@@ -81,6 +90,14 @@ export function mapSpeechError(errorCode: string): string {
   }
 }
 
+export function composeVoiceInput(baseText: string, voiceTranscript: string): string {
+  const base = baseText.replace(/\s+/g, " ").trim();
+  const voice = voiceTranscript.replace(/\s+/g, " ").trim();
+  if (!voice) return base;
+  if (!base) return voice;
+  return `${base} ${voice}`;
+}
+
 export function startVoiceRecognition(params: {
   ctor: SpeechRecognitionConstructor;
   onTranscript: (text: string) => void;
@@ -94,16 +111,31 @@ export function startVoiceRecognition(params: {
   recognition.continuous = false;
   recognition.maxAlternatives = 1;
 
+  let committedFinalTranscript = "";
+
   recognition.onresult = (event) => {
-    const parts: string[] = [];
+    const finalParts: string[] = [];
     for (let i = 0; i < event.results.length; i += 1) {
-      const alt = event.results[i]?.[0]?.transcript;
-      if (alt) parts.push(alt.trim());
+      const result = event.results[i];
+      if (!result || result.isFinal === false) {
+        continue;
+      }
+      const alt = result[0]?.transcript;
+      if (alt) {
+        const normalized = alt.replace(/\s+/g, " ").trim();
+        if (normalized) {
+          finalParts.push(normalized);
+        }
+      }
     }
-    const transcript = parts.join(" ").trim();
-    if (transcript) {
-      params.onTranscript(transcript);
+
+    const finalTranscript = finalParts.join(" ").replace(/\s+/g, " ").trim();
+    if (!finalTranscript || finalTranscript === committedFinalTranscript) {
+      return;
     }
+
+    committedFinalTranscript = finalTranscript;
+    params.onTranscript(finalTranscript);
   };
 
   recognition.onerror = (event) => {
