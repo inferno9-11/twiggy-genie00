@@ -150,7 +150,13 @@ export function GenieWorkspace({
             city: user.city,
             defaultBudget: user.defaultBudget
           },
-          recentRestaurants: activeSession.recentRestaurants ?? []
+          recentRestaurants: activeSession.recentRestaurants ?? [],
+          recentOrders: orders.map((o) => ({
+            id: o.id,
+            restaurantName: o.restaurant?.name,
+            status: o.status,
+            total: o.total
+          }))
         })
       });
 

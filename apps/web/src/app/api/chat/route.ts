@@ -35,6 +35,16 @@ const chatRequestSchema = z.object({
         name: z.string()
       })
     )
+    .optional(),
+  recentOrders: z
+    .array(
+      z.object({
+        id: z.string(),
+        restaurantName: z.string().optional(),
+        status: z.string(),
+        total: z.number()
+      })
+    )
     .optional()
 });
 
@@ -118,6 +128,7 @@ export async function POST(req: NextRequest): Promise<Response> {
           userMessages: parsed.data.messages,
           userProfile: parsed.data.userProfile,
           recentRestaurants: parsed.data.recentRestaurants,
+          recentOrders: parsed.data.recentOrders,
           signal: abortController.signal,
           onStage: (stage, meta) => {
             console.info(

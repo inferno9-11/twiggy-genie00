@@ -248,4 +248,91 @@ describe("runGenieAgent", () => {
     expect(secondRes.toolsUsed).toEqual(["get_menu"]);
     expect(secondRes.reply).toContain("Coastal Point 47");
   });
+
+  it("captures placed order ID and resolves 'Track my latest order' without fabricating IDs", async () => {
+    const canonicalOrderId = "cmy4czs7p0006lt238isjv1nj";
+    let step = 0;
+
+    const llm: LlmProvider = {
+      modelName: "mock-model",
+      complete: async ({ messages }): Promise<LlmCompletionResult> => {
+        step += 1;
+        if (step === 1) {
+          // Model initially tries fabricated order ID OR0401
+          return {
+            content: "",
+            toolCalls: [
+              { id: "t1", type: "function", function: { name: "track_order", arguments: '{"order_id":"OR0401"}' } }
+            ]
+          };
+        }
+        if (step === 2) {
+          const mismatch = messages.find(
+            (m) => m.role === "tool" && m.content.includes("ORDER_ID_MISMATCH")
+          );
+          expect(mismatch).toBeDefined();
+          return {
+            content: "",
+            toolCalls: [
+              {
+                id: "t2",
+                type: "function",
+                function: { name: "track_order", arguments: JSON.stringify({ order_id: canonicalOrderId }) }
+              }
+            ]
+          };
+        }
+        return {
+          content: `Your order ${canonicalOrderId} at Masala Kitchen 17 is PLACED.`,
+          toolCalls: []
+        };
+      }
+    };
+
+    const mcp = createMockMcp({
+      track_order: (args) => {
+        if (args.order_id !== canonicalOrderId) {
+          return {
+            isError: true,
+            text: JSON.stringify({ error: { code: "ORDER_NOT_FOUND", message: "Order not found" } }),
+            parsed: { error: { code: "ORDER_NOT_FOUND", message: "Order not found" } }
+          };
+        }
+        return {
+          isError: false,
+          text: JSON.stringify({
+            orderId: canonicalOrderId,
+            status: "PLACED",
+            restaurant: { id: "R017", name: "Masala Kitchen 17" },
+            total: 383
+          }),
+          parsed: {
+            orderId: canonicalOrderId,
+            status: "PLACED"
+          }
+        };
+      },
+      place_order: () => {
+        throw new Error("track_order must not create or place another order");
+      }
+    });
+
+    const res = await runGenieAgent({
+      llm,
+      mcp,
+      recentOrders: [
+        {
+          id: canonicalOrderId,
+          restaurantName: "Masala Kitchen 17",
+          status: "PLACED",
+          total: 383
+        }
+      ],
+      userMessages: [{ role: "user", content: "Track my latest order" }],
+      userProfile: { diet: "veg", allergens: [], city: "Pune" }
+    });
+
+    expect(res.toolsUsed).toEqual(["track_order"]);
+    expect(res.reply).toContain(canonicalOrderId);
+  });
 });

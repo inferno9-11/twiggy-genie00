@@ -13,6 +13,13 @@ export interface RestaurantRef {
   name: string;
 }
 
+export interface OrderRef {
+  id: string;
+  restaurantName?: string;
+  status: string;
+  total: number;
+}
+
 export interface GenieAgentCallbacks {
   onToken?: (text: string) => void;
   onToolStart?: (event: { id: string; name: string; argsSummary: string }) => void;
@@ -58,9 +65,18 @@ export function resolveOrdinalRestaurantIndex(text: string): number | null {
   return null;
 }
 
+export function isLatestOrderRequest(text: string): boolean {
+  const lower = text.toLowerCase();
+  if (/\b(c[a-z0-9]{10,}|ord_[a-z0-9-]+|ord-[a-z0-9-]+)\b/i.test(lower)) {
+    return false;
+  }
+  return /\b(latest|last|recent|current|this|my)\s+order\b/i.test(lower);
+}
+
 function buildSystemPrompt(
   profile: GenieUserContext,
-  recentRestaurants: RestaurantRef[] = []
+  recentRestaurants: RestaurantRef[] = [],
+  recentOrders: OrderRef[] = []
 ): string {
   const lines = [
     "You are Twiggy Genie, an AI food discovery and ordering assistant.",
@@ -74,7 +90,8 @@ function buildSystemPrompt(
     "6. If the order total exceeds ₹2,000, inform the user and require explicit high-value confirmation before setting highValueConfirmed=true.",
     "7. Every order includes a ₹40 delivery fee. When the user specifies a maximum total budget (e.g. 'under 300'), ensure dish price + ₹40 <= that budget.",
     "8. For dietary preferences (vegetarian, veg, jain, eggetarian, nonveg), use the `diet` parameter in `search_restaurants` — NEVER pass 'vegetarian' or 'veg' as `cuisine`. Only pass `cuisine` when the user explicitly names a cuisine like North Indian or Chinese.",
-    "9. When listing restaurants, ALWAYS include each restaurant's exact ID in parentheses, e.g. `1. Masala Kitchen 17 (ID: R017)`. When the user selects an ordinal restaurant ('the first restaurant', 'the second restaurant'), call `get_menu` with that exact restaurant's ID from the displayed list—do NOT run a fresh search or substitute another restaurant."
+    "9. When listing restaurants, ALWAYS include each restaurant's exact ID in parentheses, e.g. `1. Masala Kitchen 17 (ID: R017)`. When the user selects an ordinal restaurant ('the first restaurant', 'the second restaurant'), call `get_menu` with that exact restaurant's ID from the displayed list—do NOT run a fresh search or substitute another restaurant.",
+    "10. NEVER fabricate order IDs (such as OR0401). Always use the exact canonical `order_id` returned by `place_order` or listed in the user's recent orders. If no order ID is available, ask the user for clarification rather than guessing."
   ];
 
   if (recentRestaurants.length > 0) {
@@ -83,6 +100,17 @@ function buildSystemPrompt(
       .map((r, idx) => `${idx + 1}. ${r.name} (ID: ${r.id})`)
       .join("\n");
     lines.push(`Currently displayed search_restaurants list (exact order):\n${formatted}`);
+  }
+
+  if (recentOrders.length > 0) {
+    const formattedOrders = recentOrders
+      .slice(0, 10)
+      .map(
+        (o, idx) =>
+          `${idx + 1}. Order ID: ${o.id} | Restaurant: ${o.restaurantName ?? "Unknown"} | Status: ${o.status} | Total: ₹${o.total}`
+      )
+      .join("\n");
+    lines.push(`User's recent orders (newest first, exact canonical IDs):\n${formattedOrders}`);
   }
 
   return lines.join("\n");
@@ -153,6 +181,7 @@ export async function runGenieAgent(params: {
   userMessages: Array<{ role: "user" | "assistant"; content: string }>;
   userProfile: GenieUserContext;
   recentRestaurants?: RestaurantRef[];
+  recentOrders?: OrderRef[];
   callbacks?: GenieAgentCallbacks;
   maxIterations?: number;
   signal?: AbortSignal;
@@ -164,6 +193,7 @@ export async function runGenieAgent(params: {
     userMessages,
     userProfile,
     recentRestaurants = [],
+    recentOrders = [],
     callbacks,
     maxIterations = 8,
     signal,
@@ -177,14 +207,16 @@ export async function runGenieAgent(params: {
   const llmTools = toLlmTools(mcpTools);
 
   let trackedRestaurants: RestaurantRef[] = [...recentRestaurants];
+  const trackedOrders: OrderRef[] = [...recentOrders];
 
   const conversation: LlmMessage[] = [
-    { role: "system", content: buildSystemPrompt(userProfile, trackedRestaurants) },
+    { role: "system", content: buildSystemPrompt(userProfile, trackedRestaurants, trackedOrders) },
     ...userMessages.map((m) => ({ role: m.role, content: m.content }))
   ];
 
   const lastUserMessage = [...userMessages].reverse().find((m) => m.role === "user")?.content ?? "";
   const ordinalSelectionIdx = resolveOrdinalRestaurantIndex(lastUserMessage);
+  const latestOrderRequested = isLatestOrderRequest(lastUserMessage);
   const seenToolCalls = new Set<string>();
   const toolsUsed: string[] = [];
   let toolCallCount = 0;
@@ -325,6 +357,44 @@ export async function runGenieAgent(params: {
         }
       }
 
+      // Guard: resolve latest order to the exact canonical order ID and prevent fabricated IDs
+      if ((fnName === "track_order" || fnName === "cancel_order") && latestOrderRequested) {
+        if (trackedOrders.length === 0) {
+          const noOrderMsg = JSON.stringify({
+            error: {
+              code: "NO_ORDERS_AVAILABLE",
+              message:
+                "No order ID is available in this session. Ask the user for their exact order ID or to check the Orders panel instead of guessing."
+            }
+          });
+          callbacks?.onToolResult?.({
+            id: tc.id,
+            name: fnName,
+            status: "error",
+            summary: "No order ID available; ask user for clarification"
+          });
+          conversation.push({ role: "tool", tool_call_id: tc.id, content: noOrderMsg });
+          continue;
+        }
+        const latest = trackedOrders[0]!;
+        if (parsedArgs.order_id !== latest.id) {
+          const mismatchMsg = JSON.stringify({
+            error: {
+              code: "ORDER_ID_MISMATCH",
+              message: `User requested their latest order, whose exact canonical ID is '${latest.id}', not '${String(parsedArgs.order_id ?? "")}'. Retry ${fnName} with order_id='${latest.id}'.`
+            }
+          });
+          callbacks?.onToolResult?.({
+            id: tc.id,
+            name: fnName,
+            status: "error",
+            summary: `Order ID mismatch: expected ${latest.id}`
+          });
+          conversation.push({ role: "tool", tool_call_id: tc.id, content: mismatchMsg });
+          continue;
+        }
+      }
+
       toolCallCount += 1;
       toolsUsed.push(fnName);
 
@@ -356,6 +426,20 @@ export async function runGenieAgent(params: {
         } else if (fnName === "preview_order") {
           callbacks?.onConfirmationRequired?.(result.parsed);
         } else if (fnName === "place_order") {
+          const placed = result.parsed as {
+            id?: string;
+            status?: string;
+            total?: number;
+            restaurant?: { name?: string };
+          };
+          if (typeof placed.id === "string") {
+            trackedOrders.unshift({
+              id: placed.id,
+              restaurantName: placed.restaurant?.name,
+              status: placed.status ?? "PLACED",
+              total: typeof placed.total === "number" ? placed.total : 0
+            });
+          }
           callbacks?.onOrderPlaced?.(result.parsed);
         }
       }
